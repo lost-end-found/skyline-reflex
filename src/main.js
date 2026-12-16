@@ -1,0 +1,100 @@
+// Browser entry point: canvas sizing, input, sound and the frame loop.
+import * as C from './config.js';
+import { createGame } from './game.js';
+import { makeLeaderboard } from './leaderboard.js';
+import { makeRenderer } from './render.js';
+import { makeAudio } from './audio.js';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const audio = makeAudio();
+const leaderboard = makeLeaderboard();
+const params = new URLSearchParams(location.search);
+const seed = params.has('seed') ? Number(params.get('seed')) : undefined;
+
+const game = createGame({
+  seed,
+  leaderboard,
+  onEvent(name, data) {
+    if (name === 'sound') audio.setEnabled(data);
+    else audio.play(name, data);
+  },
+});
+const draw = makeRenderer(ctx);
+const pointer = { x: null, y: null };
+
+// Fit 1280x720 into the window, letterboxed, sharp on high-DPI screens.
+let scale = 1;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  scale = Math.min(window.innerWidth / C.WIDTH, window.innerHeight / C.HEIGHT);
+  const cssW = Math.floor(C.WIDTH * scale);
+  const cssH = Math.floor(C.HEIGHT * scale);
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+  canvas.width = Math.floor(cssW * dpr);
+  canvas.height = Math.floor(cssH * dpr);
+  ctx.setTransform(canvas.width / C.WIDTH, 0, 0, canvas.height / C.HEIGHT, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+function toGame(e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((e.clientX - rect.left) / rect.width) * C.WIDTH,
+    y: ((e.clientY - rect.top) / rect.height) * C.HEIGHT,
+  };
+}
+
+// pointerdown, not click: it fires on press, which is what a reaction game should measure.
+canvas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  audio.unlock();
+  const p = toGame(e);
+  pointer.x = p.x;
+  pointer.y = p.y;
+  game.press(p.x, p.y);
+});
+window.addEventListener('pointermove', (e) => {
+  const p = toGame(e);
+  pointer.x = p.x;
+  pointer.y = p.y;
+});
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'f' || e.key === 'F') {
+    if (!e.shiftKey && !e.altKey && game.state.mode !== 'entry') {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen?.();
+      return;
+    }
+  }
+  if ([' ', 'Enter', 'Backspace'].includes(e.key)) e.preventDefault();
+  audio.unlock();
+  game.key(e.key, { shift: e.shiftKey, alt: e.altKey });
+});
+
+// Countdown beeps
+let lastCount = null;
+let last = performance.now();
+function frame(now) {
+  const dt = (now - last) / 1000;
+  last = now;
+  game.update(dt);
+  const s = game.state;
+  if (s.mode === 'countdown') {
+    const n = Math.ceil(C.COUNTDOWN_SECONDS - s.t);
+    if (n !== lastCount) {
+      lastCount = n;
+      audio.play('count');
+    }
+  } else lastCount = null;
+  draw(s, game, leaderboard, pointer);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Exposed for automated tests and for staff debugging in the console.
+window.skyline = { game, leaderboard };

@@ -1,0 +1,76 @@
+# Skyline Reflex
+
+A 60-second aim and reaction drill built for esports event booths. Click the clouds, dodge the storms, grab the sun, and get your initials on the board.
+
+![Title screen](docs/title.png)
+
+## Play it
+
+Open `index.html` through any static server:
+
+```sh
+node scripts/serve.mjs        # then open http://localhost:8080
+```
+
+No install, no build step, no network. Press **F** for full screen.
+
+## How a round works
+
+| | |
+| --- | --- |
+| **Controls** | Mouse or touch only. Keyboard is optional for initials. |
+| **Length** | 3 s countdown, 60 s round, about 90 s door to door with the score screen. |
+| **Targets** | Clouds score 100 plus up to 150 for a fast click. Suns are worth 500. Storms cost 250. |
+| **Streaks** | Every 8 hits in a row adds x0.5, up to x2.5. A miss, a storm or a cloud you let vanish resets it. |
+| **Phases** | Drift (0-20 s, still targets), Gust (20-40 s, moving, storms appear), Storm (40-60 s, smaller, faster, more storms). |
+| **Score screen** | Score, rank title, accuracy, average reaction time, best streak, storms hit. |
+
+![In play](docs/play.png)
+
+The skills it trains are the ones a shooter player warms up with: reaction time, flick accuracy, and target discipline (not shooting what you shouldn't).
+
+## Built for a booth
+
+- **Works offline.** No external fonts, images or sounds. Sound effects are synthesized in the browser.
+- **Local leaderboard.** Top 10 with initials, accuracy and reaction time, saved in the browser and kept across restarts.
+- **Hands-free reset.** Idle screens move on by themselves: score screen after 12 s, initials auto-save after 25 s, back to the title after 8 s. Nothing from one player carries over to the next.
+- **No accidental skips.** Clicks in the first 1.5 s of the score screen are ignored, so a late click doesn't hide your score.
+- **Attract mode.** The title screen and the leaderboard alternate every 6 s.
+- **Staff controls.** `Shift+Alt+L` then `Y` clears the leaderboard for a new event day. `M` mutes. `Esc` returns to the title.
+- **Sharp at any size.** Draws at 1280x720 and scales to any screen, crisp on high-DPI displays.
+
+## Code
+
+| File | What it does |
+| --- | --- |
+| `src/config.js` | Every tuning value: round length, phases, points, idle timers |
+| `src/game.js` | Rules and state machine, no DOM, so it runs in tests |
+| `src/render.js` | Canvas drawing |
+| `src/leaderboard.js` | Offline top-10 board |
+| `src/audio.js` | Synthesized sound effects |
+| `src/main.js` | Input, canvas sizing and the frame loop |
+
+```sh
+npm test
+```
+
+The tests play full rounds with a seeded bot, check the booth flow (results, initials, auto-save, reset), and run a 100-round soak test to make sure nothing leaks between players.
+
+## Methodology
+
+1. Started from the booth brief: under 3 minutes, no tutorial, mouse only, clean resets, offline leaderboard.
+2. Kept game rules separate from drawing, so every rule is tested without a browser.
+3. Tuned scoring with simulated players of different reaction speeds and accuracy, so ranks spread from casual to pro.
+4. Played it in a real browser with scripted mouse clicks and checked every screen.
+
+## Tools used
+
+<!-- Fill in honestly before submitting: which JetBrains tool was used and what it did. -->
+- JetBrains: _to be completed_
+- AI: built with Claude (Anthropic) as the coding agent.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+All names, art and sounds are original. Not affiliated with or endorsed by Riot Games.

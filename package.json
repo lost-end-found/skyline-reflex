@@ -1,0 +1,12 @@
+{
+  "name": "skyline-reflex",
+  "version": "1.0.0",
+  "description": "A 60-second aim and reaction mini game for esports event booths. Runs offline in any browser.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "license": "MIT"
+}
