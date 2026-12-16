@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, entryButtons } from '../src/game.js';
+import { createGame, entryButtons, nextRank } from '../src/game.js';
 import { makeLeaderboard, sanitize } from '../src/leaderboard.js';
 import * as C from '../src/config.js';
 
@@ -296,4 +296,59 @@ test('particles slow down the same way at 60 and 144 Hz', () => {
   const a = travel(60);
   const b = travel(144);
   assert.ok(Math.abs(a - b) / a < 0.05, `60 Hz ${a.toFixed(1)} vs 144 Hz ${b.toFixed(1)}`);
+});
+
+// Booth-flow changes from the redesign.
+
+test('a target is already waiting when the round starts', () => {
+  const game = createGame({ seed: 40, leaderboard: makeLeaderboard(memoryStorage()) });
+  game.press(0, 0);
+  run(game, C.COUNTDOWN_SECONDS + 0.02);
+  assert.equal(game.state.mode, 'play');
+  assert.equal(game.state.targets.length, 1);
+});
+
+test('the title stays up while the board is empty', () => {
+  const game = createGame({ seed: 41, leaderboard: makeLeaderboard(memoryStorage()) });
+  run(game, C.ATTRACT_SWAP_SECONDS * 3);
+  assert.equal(game.state.attractView, 'title');
+});
+
+test('the title and board alternate once the board has a score', () => {
+  const lb = makeLeaderboard(memoryStorage());
+  lb.add('AAA', 500);
+  const game = createGame({ seed: 42, leaderboard: lb });
+  run(game, C.ATTRACT_SWAP_SECONDS + 0.1);
+  assert.equal(game.state.attractView, 'board');
+  run(game, C.ATTRACT_SWAP_SECONDS + 0.1);
+  assert.equal(game.state.attractView, 'title');
+});
+
+test('a walk-away player is cleared in 90 seconds', () => {
+  assert.equal(C.COUNTDOWN_SECONDS + C.ROUND_SECONDS + C.RESULTS_IDLE_SECONDS + C.ENTRY_IDLE_SECONDS + C.BOARD_SECONDS, 90);
+  const game = createGame({ seed: 43, leaderboard: makeLeaderboard(memoryStorage()) });
+  const bot = perfectBot(game);
+  game.press(0, 0);
+  run(game, 89.5, bot);
+  assert.equal(game.state.mode, 'board');
+  run(game, 1);
+  assert.equal(game.state.mode, 'attract');
+});
+
+test('typing a letter restarts the initials timer', () => {
+  const { game } = toEntry(44);
+  run(game, C.ENTRY_IDLE_SECONDS - 1);
+  game.key('a');
+  run(game, C.ENTRY_IDLE_SECONDS - 1);
+  assert.equal(game.state.mode, 'entry');
+});
+
+test('results know the place a score would take and the next rank', () => {
+  const lb = makeLeaderboard(memoryStorage());
+  for (const [n, sc] of [['AAA', 9000], ['BBB', 5000], ['CCC', 5000]]) lb.add(n, sc);
+  assert.equal(lb.placeFor(9500), 0);
+  assert.equal(lb.placeFor(5000), 3); // ties go below earlier scores
+  assert.equal(lb.placeFor(0), -1);
+  assert.deepEqual(nextRank(7729), { title: 'CLOUD HOPPER', points: 271 });
+  assert.equal(nextRank(40000), null);
 });

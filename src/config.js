@@ -21,14 +21,15 @@ export const STREAK_STEP = 8; // every 8 hits in a row adds x0.5
 export const MAX_MULTIPLIER = 2.5;
 
 // Booth flow
-export const RESULTS_IDLE_SECONDS = 12; // results screen returns to attract after this
-export const ENTRY_IDLE_SECONDS = 25; // initials entry auto-saves after this
-export const BOARD_SECONDS = 8; // leaderboard shown after saving
-export const ATTRACT_SWAP_SECONDS = 6; // title <-> leaderboard while idle
+// Unattended, a walk-away player is cleared in 3 + 60 + 7 + 14 + 6 = 90 seconds.
+export const RESULTS_IDLE_SECONDS = 7; // results screen moves on after this
+export const ENTRY_IDLE_SECONDS = 14; // initials auto-save this long after the last accepted key
+export const BOARD_SECONDS = 6; // leaderboard shown after saving
+export const ATTRACT_SWAP_SECONDS = 6; // title <-> leaderboard while idle, once the board has a score
 
 export const LEADERBOARD_SIZE = 10;
 export const STORAGE_KEY = 'skyline-reflex.leaderboard.v1';
 
 // Spawn area keeps targets clear of the HUD bar at the top.
 export const SPAWN_MARGIN = 70;
-export const HUD_HEIGHT = 64;
+export const HUD_HEIGHT = 68;
