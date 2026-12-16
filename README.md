@@ -6,7 +6,9 @@ A 60-second aim and reaction drill built for esports event booths. Click the clo
 
 ## Play it
 
-Open `index.html` through any static server:
+Play it now: https://lost-end-found.github.io/skyline-reflex/
+
+Or run it locally through any static server:
 
 ```sh
 node scripts/serve.mjs        # then open http://localhost:8080
