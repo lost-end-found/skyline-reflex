@@ -5,6 +5,9 @@ import { makeRng } from './rng.js';
 export const MODES = ['attract', 'countdown', 'play', 'results', 'entry', 'board'];
 
 const RESULTS_LOCK_SECONDS = 1.5; // ignore taps right after the round so a late click doesn't skip the score
+const BOARD_LOCK_SECONDS = 0.35; // a double tap on SAVE must not skip straight past the board
+const MAX_STEP = 0.05; // longest single simulation step, in seconds
+const MAX_CATCH_UP = 1; // a hidden tab pauses the game instead of skipping ahead
 
 // Layout of the on-screen initials keyboard, shared with the renderer for drawing and hit tests.
 export function entryButtons() {
@@ -83,6 +86,8 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     s.floaters = [];
     s.shake = 0;
     s.entry.letters = '';
+    s.lastRank = -1;
+    s.lastName = '';
   }
 
   function start() {
@@ -143,10 +148,15 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
   }
 
   function hitTest(x, y) {
-    // Newest target on top; a small allowance makes edges feel fair.
+    // Clouds and suns win over storms, with a small allowance so edges feel fair.
+    // A storm only counts inside its drawn edge, so a fair shot is never penalised.
     for (let i = s.targets.length - 1; i >= 0; i--) {
       const t = s.targets[i];
-      if (Math.hypot(t.x - x, t.y - y) <= t.r + 6) return i;
+      if (t.kind !== 'storm' && Math.hypot(t.x - x, t.y - y) <= t.r + 6) return i;
+    }
+    for (let i = s.targets.length - 1; i >= 0; i--) {
+      const t = s.targets[i];
+      if (t.kind === 'storm' && Math.hypot(t.x - x, t.y - y) <= t.r) return i;
     }
     return -1;
   }
@@ -166,10 +176,11 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     if (t.kind === 'storm') {
       r.storms++;
       r.streak = 0;
+      const before = r.score;
       r.score = Math.max(0, r.score + C.POINTS_STORM);
       s.shake = 0.35;
       burst(t.x, t.y, '#7a6cff', 14);
-      floater(t.x, t.y, `${C.POINTS_STORM}`, '#ff6b8b');
+      floater(t.x, t.y, before > r.score ? `-${before - r.score}` : 'STORM', '#ff6b8b');
       onEvent('storm');
       return;
     }
@@ -203,6 +214,9 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     r.time += dt;
     if (r.time >= C.ROUND_SECONDS) {
       s.targets = [];
+      s.particles = [];
+      s.floaters = [];
+      s.shake = 0;
       setMode('results');
       onEvent('end', stats());
       return;
@@ -233,6 +247,7 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
         s.targets.splice(i, 1);
         if (t.kind === 'cloud') {
           r.expired++;
+          if (r.streak > 0) floater(t.x, t.y, 'TOO SLOW', '#9fb6d9');
           r.streak = 0;
           onEvent('expire');
         }
@@ -280,14 +295,13 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
       s.entry.letters = '';
       setMode('entry');
     } else {
-      s.lastRank = -1;
-      toAttract();
+      toAttract('board');
     }
   }
 
-  function toAttract() {
+  function toAttract(view = 'title') {
     resetForNextPlayer();
-    s.attractView = 'board';
+    s.attractView = view;
     setMode('attract');
   }
 
@@ -298,14 +312,16 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
   }
 
   function entryKey(id) {
-    s.t = 0; // any input resets the idle timer
-    if (id === 'DEL') {
+    // Only an accepted edit resets the idle timer, so tapping an empty SAVE can't hold the booth.
+    if (id === 'DEL' && s.entry.letters.length > 0) {
       s.entry.letters = s.entry.letters.slice(0, -1);
+      s.t = 0;
       onEvent('key');
     } else if (id === 'OK') {
       if (s.entry.letters.length > 0) saveEntry();
     } else if (/^[A-Z]$/.test(id) && s.entry.letters.length < 3) {
       s.entry.letters += id;
+      s.t = 0;
       onEvent('key');
     }
   }
@@ -342,7 +358,7 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
           pressEntry(x, y);
           return;
         case 'board':
-          toAttract();
+          if (s.t >= BOARD_LOCK_SECONDS) start(); // "Click to play again"
           return;
       }
     },
@@ -360,73 +376,36 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
         onEvent('cleared');
         return;
       }
-      if (upper === 'M') {
-        s.sound = !s.sound;
-        onEvent('sound', s.sound);
+      if (upper === 'ESCAPE') {
+        if (s.mode !== 'attract') toAttract();
         return;
       }
+      // Initials come before the mute key, so players called MAX can type their M.
       if (s.mode === 'entry') {
         if (upper === 'BACKSPACE') entryKey('DEL');
         else if (upper === 'ENTER') entryKey('OK');
         else if (/^[A-Z]$/.test(upper)) entryKey(upper);
         return;
       }
+      if (upper === 'M') {
+        s.sound = !s.sound;
+        onEvent('sound', s.sound);
+        return;
+      }
       if (upper === ' ' || upper === 'ENTER') {
         if (s.mode === 'attract') start();
         else if (s.mode === 'results' && s.t >= RESULTS_LOCK_SECONDS) afterResults();
-        else if (s.mode === 'board') toAttract();
+        else if (s.mode === 'board' && s.t >= BOARD_LOCK_SECONDS) start();
       }
-      if (upper === 'ESCAPE' && s.mode !== 'attract') toAttract();
     },
 
-    update(dt) {
-      dt = Math.min(dt, 0.05); // a stalled tab must not skip half a round
-      s.t += dt;
-      s.clock += dt;
-      s.shake = Math.max(0, s.shake - dt);
-      if (s.pendingClear > 0) s.pendingClear = Math.max(0, s.pendingClear - dt);
-
-      for (let i = s.particles.length - 1; i >= 0; i--) {
-        const p = s.particles[i];
-        p.age += dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.vx *= 0.92;
-        p.vy *= 0.92;
-        if (p.age >= p.life) s.particles.splice(i, 1);
-      }
-      for (let i = s.floaters.length - 1; i >= 0; i--) {
-        const f = s.floaters[i];
-        f.age += dt;
-        f.y -= 50 * dt;
-        if (f.age >= f.life) s.floaters.splice(i, 1);
-      }
-
-      switch (s.mode) {
-        case 'attract':
-          if (s.t >= C.ATTRACT_SWAP_SECONDS) {
-            s.attractView = s.attractView === 'title' ? 'board' : 'title';
-            s.t = 0;
-          }
-          break;
-        case 'countdown':
-          if (s.t >= C.COUNTDOWN_SECONDS) {
-            setMode('play');
-            onEvent('go');
-          }
-          break;
-        case 'play':
-          updatePlay(dt);
-          break;
-        case 'results':
-          if (s.t >= C.RESULTS_IDLE_SECONDS) afterResults();
-          break;
-        case 'entry':
-          if (s.t >= C.ENTRY_IDLE_SECONDS) saveEntry();
-          break;
-        case 'board':
-          if (s.t >= C.BOARD_SECONDS) toAttract();
-          break;
+    // Slow frames are played out in short steps, so the round lasts 60 real seconds at any frame rate.
+    update(elapsed) {
+      let left = Math.min(Math.max(0, elapsed), MAX_CATCH_UP);
+      while (left > 1e-9) {
+        const dt = Math.min(left, MAX_STEP);
+        step(dt);
+        left -= dt;
       }
     },
 
@@ -436,6 +415,57 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     },
     start,
   };
+
+  function step(dt) {
+    s.t += dt;
+    s.clock += dt;
+    s.shake = Math.max(0, s.shake - dt);
+    if (s.pendingClear > 0) s.pendingClear = Math.max(0, s.pendingClear - dt);
+
+    for (let i = s.particles.length - 1; i >= 0; i--) {
+      const p = s.particles[i];
+      p.age += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const drag = Math.pow(0.92, dt * 60); // same slowdown at 60 or 144 Hz
+      p.vx *= drag;
+      p.vy *= drag;
+      if (p.age >= p.life) s.particles.splice(i, 1);
+    }
+    for (let i = s.floaters.length - 1; i >= 0; i--) {
+      const f = s.floaters[i];
+      f.age += dt;
+      f.y -= 50 * dt;
+      if (f.age >= f.life) s.floaters.splice(i, 1);
+    }
+
+    switch (s.mode) {
+      case 'attract':
+        if (s.t >= C.ATTRACT_SWAP_SECONDS) {
+          s.attractView = s.attractView === 'title' ? 'board' : 'title';
+          s.t = 0;
+        }
+        break;
+      case 'countdown':
+        if (s.t >= C.COUNTDOWN_SECONDS) {
+          setMode('play');
+          onEvent('go');
+        }
+        break;
+      case 'play':
+        updatePlay(dt);
+        break;
+      case 'results':
+        if (s.t >= C.RESULTS_IDLE_SECONDS) afterResults();
+        break;
+      case 'entry':
+        if (s.t >= C.ENTRY_IDLE_SECONDS) saveEntry();
+        break;
+      case 'board':
+        if (s.t >= C.BOARD_SECONDS) toAttract();
+        break;
+    }
+  }
 }
 
 export function rankTitle(score) {

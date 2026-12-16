@@ -50,7 +50,7 @@ export function makeRenderer(ctx) {
     g.addColorStop(0, BLUE_TOP);
     g.addColorStop(1, BLUE_BOTTOM);
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, C.WIDTH, C.HEIGHT);
+    ctx.fillRect(-20, -20, C.WIDTH + 40, C.HEIGHT + 40); // overfilled so a screen shake never shows old pixels
     for (const c of BACKDROP) {
       const x = ((c.x + clock * c.v) % (C.WIDTH + 300)) - 150;
       puff(x, c.y, c.s, WHITE, 0.07);
@@ -84,23 +84,26 @@ export function makeRenderer(ctx) {
       ctx.closePath();
       ctx.fill();
     } else if (t.kind === 'sun') {
+      // Rays stay inside the hit area, and only they spin, not the timer ring.
+      ctx.save();
       ctx.rotate(t.age * 3);
       ctx.strokeStyle = GOLD;
       ctx.lineWidth = 4;
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * r * 1.1, Math.sin(a) * r * 1.1);
-        ctx.lineTo(Math.cos(a) * r * 1.45, Math.sin(a) * r * 1.45);
+        ctx.moveTo(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78);
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
         ctx.stroke();
       }
+      ctx.restore();
       ctx.fillStyle = GOLD;
       ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#fff4c2';
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+      ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.fillStyle = 'rgba(255,255,255,0.18)';
@@ -161,7 +164,7 @@ export function makeRenderer(ctx) {
 
     const mult = Math.min(C.MAX_MULTIPLIER, 1 + 0.5 * Math.floor(r.streak / C.STREAK_STEP));
     text(`x${mult}`, C.WIDTH - 28, 32, { size: 36, align: 'right', color: mult > 1 ? GOLD : WHITE });
-    text(`STREAK ${r.streak}`, C.WIDTH - 110, 34, { size: 16, align: 'right', color: MUTED });
+    text(`STREAK ${r.streak}`, C.WIDTH - 130, 34, { size: 16, align: 'right', color: MUTED });
   }
 
   function crosshair(x, y) {
@@ -331,6 +334,6 @@ export function makeRenderer(ctx) {
       text('STAFF: press Y to clear the leaderboard', C.WIDTH / 2, C.HEIGHT / 2, { size: 32, color: GOLD });
     }
     ctx.restore();
-    crosshair(pointer.x, pointer.y);
+    if (s.mode === 'play' || s.mode === 'countdown') crosshair(pointer.x, pointer.y);
   };
 }
