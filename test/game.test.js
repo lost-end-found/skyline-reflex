@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createGame, entryButtons, nextRank } from '../src/game.js';
 import { makeLeaderboard, sanitize } from '../src/leaderboard.js';
 import * as C from '../src/config.js';
+import { dailyLabel, dailySeed, dailyStorageKey } from '../src/daily.js';
 
 function memoryStorage() {
   const m = new Map();
@@ -351,4 +352,79 @@ test('results know the place a score would take and the next rank', () => {
   assert.equal(lb.placeFor(0), -1);
   assert.deepEqual(nextRank(7729), { title: 'CLOUD HOPPER', points: 271 });
   assert.equal(nextRank(40000), null);
+});
+
+// Daily challenge: one seed per UTC day, and its own board.
+
+function firstTarget(game) {
+  game.press(0, 0);
+  run(game, C.COUNTDOWN_SECONDS + 0.02);
+  const t = game.state.targets[0];
+  game.key('Escape');
+  return { kind: t.kind, x: t.x, y: t.y };
+}
+
+test('daily seed and label come from the UTC date', () => {
+  assert.equal(dailySeed(new Date('2026-12-16T08:00:00Z')), 20261216);
+  assert.equal(dailyLabel(new Date('2026-12-16T08:00:00Z')), '16 DEC');
+  assert.equal(dailySeed(new Date('2026-12-16T23:30:00-05:00')), 20261217); // already 17 Dec in UTC
+  assert.equal(dailyStorageKey(20261216), 'skyline-reflex.leaderboard.v1.daily.20261216');
+  assert.equal(createGame({ seed: 1 }).state.daily, null);
+});
+
+test('the daily seed is the same all day and changes the next day', () => {
+  let clock = new Date('2026-12-16T08:00:00Z');
+  const game = createGame({ daily: true, now: () => clock });
+  assert.equal(game.state.daily.seed, 20261216);
+  assert.equal(game.state.daily.label, '16 DEC');
+  const morning = firstTarget(game);
+  clock = new Date('2026-12-16T23:59:58Z');
+  assert.deepEqual(firstTarget(game), morning);
+  clock = new Date('2026-12-17T00:00:01Z');
+  const nextDay = firstTarget(game);
+  assert.equal(game.state.daily.seed, 20261217);
+  assert.equal(game.state.daily.label, '17 DEC');
+  assert.notDeepEqual(nextDay, morning);
+});
+
+test('two daily rounds on the same day play out identically', () => {
+  const early = createGame({ daily: true, now: () => new Date('2026-12-16T08:00:00Z') });
+  playRound(early, perfectBot(early));
+  const late = createGame({ daily: true, now: () => new Date('2026-12-16T20:00:00Z') });
+  playRound(late, perfectBot(late));
+  assert.deepEqual(early.stats(), late.stats());
+});
+
+test('a round that crosses midnight UTC keeps the day it started on', () => {
+  let clock = new Date('2026-12-16T23:59:50Z');
+  const game = createGame({ daily: true, now: () => clock });
+  game.press(0, 0);
+  run(game, C.COUNTDOWN_SECONDS + 0.05);
+  clock = new Date('2026-12-17T00:00:05Z');
+  run(game, 2);
+  assert.equal(game.state.mode, 'play');
+  assert.equal(game.state.daily.seed, 20261216);
+});
+
+test('the daily board is separate from the normal board and from other days', () => {
+  const store = memoryStorage();
+  let clock = new Date('2026-12-16T08:00:00Z');
+  const normal = makeLeaderboard(store);
+  normal.add('NRM', 9000);
+  let game = null;
+  const daily = makeLeaderboard(store, () => (game ? dailyStorageKey(game.state.daily.seed) : C.STORAGE_KEY));
+  game = createGame({ daily: true, now: () => clock, leaderboard: daily });
+  playRound(game, perfectBot(game));
+  run(game, 1.6);
+  game.key('Enter');
+  for (const k of ['D', 'L', 'Y']) game.key(k);
+  game.key('Enter');
+  assert.equal(game.state.mode, 'board');
+  assert.deepEqual(daily.list().map((e) => e.name), ['DLY']);
+  assert.deepEqual(makeLeaderboard(store).list().map((e) => e.name), ['NRM']);
+  clock = new Date('2026-12-17T08:00:00Z');
+  run(game, C.BOARD_SECONDS + 0.1);
+  assert.equal(game.state.mode, 'attract');
+  assert.deepEqual(daily.list(), []);
+  assert.deepEqual(makeLeaderboard(store, dailyStorageKey(20261216)).list().map((e) => e.name), ['DLY']);
 });

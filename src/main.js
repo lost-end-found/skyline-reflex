@@ -4,16 +4,22 @@ import { createGame } from './game.js';
 import { makeLeaderboard } from './leaderboard.js';
 import { makeRenderer } from './render.js';
 import { makeAudio } from './audio.js';
+import { dailyStorageKey } from './daily.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const audio = makeAudio();
-const leaderboard = makeLeaderboard();
 const params = new URLSearchParams(location.search);
 const seed = params.has('seed') ? Number(params.get('seed')) : undefined;
+const daily = params.has('daily');
+let game = null; // created below; the daily board key reads its current seed
+const leaderboard = makeLeaderboard(globalThis.localStorage, () =>
+  daily && game ? dailyStorageKey(game.state.daily.seed) : C.STORAGE_KEY,
+);
 
-const game = createGame({
+game = createGame({
   seed,
+  daily,
   leaderboard,
   onEvent(name, data) {
     if (name === 'sound') audio.setEnabled(data);

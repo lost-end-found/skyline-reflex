@@ -226,11 +226,12 @@ export function makeRenderer(ctx) {
     }
   }
 
-  function title() {
+  function title(daily) {
     titleLayer ??= makeLayer((g) => drawSkyline(g, false));
     ctx.drawImage(titleLayer, 0, 0, C.WIDTH, C.HEIGHT);
     wordmark();
-    text('60 seconds to beat the board', 640, 330, { size: 34, color: WHITE });
+    if (daily) text(`DAILY CHALLENGE · ${daily.label}`, 640, 302, { size: 28, color: SUN, tracking: 3 });
+    text('60 seconds to beat the board', 640, daily ? 344 : 330, { size: 34, color: WHITE });
     ctx.fillStyle = '#071C42EC';
     ctx.fillRect(117, 383, 1046, 124);
     rules(445);
@@ -644,7 +645,7 @@ export function makeRenderer(ctx) {
     switch (s.mode) {
       case 'attract':
         if (s.attractView === 'board') board(leaderboard.list(), -1, s, pointer, false);
-        else title();
+        else title(s.daily);
         soundButton(s.sound);
         break;
       case 'countdown':

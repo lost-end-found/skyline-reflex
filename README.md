@@ -31,6 +31,8 @@ No install, no build step, no network. Press **F** for full screen.
 
 The skills it trains are the ones a shooter player warms up with: reaction time, flick accuracy, and target discipline (not shooting what you shouldn't).
 
+**Daily challenge.** Open the page with `?daily` in the URL to play the daily challenge. Every round uses the same seed for the whole day, taken from the UTC date (`YYYYMMDD`), so everyone gets the same targets. The title screen shows the date under the logo, and the daily scores have their own top-10 board, separate from the normal one. Normal mode is unchanged.
+
 ## Built for a booth
 
 - **Works offline.** No external fonts, images or sounds. Sound effects are synthesized in the browser.
@@ -71,7 +73,7 @@ The tests play full rounds with a seeded bot, check the booth flow (results, ini
 ## Tools used
 
 <!-- Fill in honestly before submitting: which JetBrains tool was used and what it did. -->
-- JetBrains: _to be completed_
+- JetBrains: the daily challenge feature was planned, built and tested with an AI agent in JetBrains Air inside WebStorm.
 - AI: built with Claude (Anthropic) as the coding agent.
 
 ## Licence

@@ -1,6 +1,7 @@
 // Game rules and state machine. No drawing and no DOM here, so it runs in Node tests too.
 import * as C from './config.js';
 import { makeRng } from './rng.js';
+import { dailyLabel, dailySeed } from './daily.js';
 
 export const MODES = ['attract', 'countdown', 'play', 'results', 'entry', 'board'];
 
@@ -34,7 +35,7 @@ export function entryButtons() {
 
 export const SOUND_BUTTON = { x: 1094, y: 24, w: 150, h: 54 };
 
-export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
+export function createGame({ seed, leaderboard, onEvent = () => {}, daily = false, now = () => new Date() } = {}) {
   let rng = makeRng(seed ?? Date.now());
   const s = {
     mode: 'attract',
@@ -57,12 +58,19 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     sound: true,
     pendingClear: 0,
     nextId: 1,
+    daily: null, // { seed, label } in daily mode, else null
   };
 
   function setMode(mode) {
     s.mode = mode;
     s.t = 0;
     onEvent('mode', mode);
+  }
+
+  // Today's UTC date becomes the round seed. Only called while idle, so a round keeps its day.
+  function refreshDaily() {
+    const today = now();
+    s.daily = { seed: dailySeed(today), label: dailyLabel(today) };
   }
 
   function newRound() {
@@ -99,6 +107,10 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
   }
 
   function start() {
+    if (daily) {
+      refreshDaily();
+      rng = makeRng(s.daily.seed);
+    }
     resetForNextPlayer();
     s.round = newRound();
     setMode('countdown');
@@ -356,6 +368,8 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     return x >= btn.x && x <= btn.x + btn.w && y >= btn.y && y <= btn.y + btn.h;
   }
 
+  if (daily) refreshDaily();
+
   return {
     state: s,
     stats,
@@ -475,6 +489,7 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
 
     switch (s.mode) {
       case 'attract':
+        if (daily) refreshDaily();
         if (s.t >= C.ATTRACT_SWAP_SECONDS) {
           // An empty board never hides the title and rules.
           s.attractView = s.attractView === 'title' && hasScores() ? 'board' : 'title';
