@@ -68,6 +68,18 @@ export function makeAudio() {
           tone(494, 0.15, { type: 'triangle', delay: 0.15 });
           tone(392, 0.3, { type: 'triangle', delay: 0.3 });
           break;
+        case 'expire': // a cloud got away and the streak is gone
+          tone(280, 0.09, { type: 'triangle', gain: 0.05, slide: -100 });
+          break;
+        case 'phase':
+          tone(330, 0.1, { type: 'triangle' });
+          tone(440, 0.1, { type: 'triangle', delay: 0.09 });
+          tone(660, 0.18, { type: 'triangle', delay: 0.18 });
+          break;
+        case 'cleared':
+          tone(880, 0.06, { type: 'square', gain: 0.05 });
+          tone(880, 0.06, { type: 'square', gain: 0.05, delay: 0.1 });
+          break;
         case 'key':
           tone(600, 0.04, { type: 'square', gain: 0.04 });
           break;

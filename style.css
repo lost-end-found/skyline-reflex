@@ -12,6 +12,5 @@ canvas {
   position: absolute;
   inset: 0;
   margin: auto;
-  cursor: none;
   image-rendering: auto;
 }

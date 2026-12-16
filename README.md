@@ -35,11 +35,14 @@ The skills it trains are the ones a shooter player warms up with: reaction time,
 
 - **Works offline.** No external fonts, images or sounds. Sound effects are synthesized in the browser.
 - **Local leaderboard.** Top 10 with initials, accuracy and reaction time, saved in the browser and kept across restarts.
-- **Hands-free reset.** Idle screens move on by themselves: score screen after 12 s, initials auto-save after 25 s, back to the title after 8 s. Nothing from one player carries over to the next.
+- **Hands-free reset.** Idle screens move on by themselves: score screen after 7 s, initials auto-save 14 s after the last key, back to the title after 6 s. A player who walks away is cleared in 90 s. Nothing from one player carries over to the next.
 - **No accidental skips.** Clicks in the first 1.5 s of the score screen are ignored, so a late click doesn't hide your score.
-- **Attract mode.** The title screen and the leaderboard alternate every 6 s.
-- **Staff controls.** `Shift+Alt+L` then `Y` clears the leaderboard for a new event day. `M` mutes. `Esc` returns to the title.
+- **Attract mode.** Once the board has a score, the title screen and the leaderboard alternate every 6 s. On an empty board the title stays up.
+- **Fair targets.** Clouds, suns and storms differ in shape, not just colour, so they read in grayscale. A press on a cloud or sun beats an overlapping storm, and a storm only counts inside its drawn edge.
+- **Staff controls.** `Shift+Alt+L` then `Y` clears the leaderboard for a new event day. `M` mutes (except while typing initials). `Esc` returns to the title.
 - **Sharp at any size.** Draws at 1280x720 and scales to any screen, crisp on high-DPI displays.
+
+![Score screen](docs/results.png)
 
 ## Code
 

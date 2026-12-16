@@ -21,7 +21,7 @@ const game = createGame({
   },
 });
 const draw = makeRenderer(ctx);
-const pointer = { x: null, y: null };
+const pointer = { x: null, y: null }; // mouse only: touch players get no crosshair
 
 // Fit 1280x720 into the window, letterboxed, sharp on high-DPI screens.
 let scale = 1;
@@ -50,13 +50,19 @@ function toGame(e) {
 // pointerdown, not click: it fires on press, which is what a reaction game should measure.
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  if (e.pointerType === 'mouse' && e.button !== 0) return; // right or middle click is not a shot
   audio.unlock();
   const p = toGame(e);
-  pointer.x = p.x;
-  pointer.y = p.y;
+  if (e.pointerType === 'mouse') {
+    pointer.x = p.x;
+    pointer.y = p.y;
+  } else {
+    pointer.x = pointer.y = null;
+  }
   game.press(p.x, p.y);
 });
 window.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
   const p = toGame(e);
   pointer.x = p.x;
   pointer.y = p.y;
@@ -64,6 +70,7 @@ window.addEventListener('pointermove', (e) => {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
+  if (e.repeat) return; // a held key is one press
   if (e.key === 'f' || e.key === 'F') {
     if (!e.shiftKey && !e.altKey && game.state.mode !== 'entry') {
       if (document.fullscreenElement) document.exitFullscreen();
@@ -73,7 +80,9 @@ window.addEventListener('keydown', (e) => {
   }
   if ([' ', 'Enter', 'Backspace'].includes(e.key)) e.preventDefault();
   audio.unlock();
-  game.key(e.key, { shift: e.shiftKey, alt: e.altKey });
+  // On a Mac, Option changes the character (Shift+Option+L types Ò), so read the physical key.
+  const key = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : e.key;
+  game.key(key, { shift: e.shiftKey, alt: e.altKey });
 });
 
 // Countdown beeps
@@ -84,6 +93,8 @@ function frame(now) {
   last = now;
   game.update(dt);
   const s = game.state;
+  const cursor = s.mode === 'play' || s.mode === 'countdown' ? 'none' : 'default';
+  if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
   if (s.mode === 'countdown') {
     const n = Math.ceil(C.COUNTDOWN_SECONDS - s.t);
     if (n !== lastCount) {

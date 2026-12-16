@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, entryButtons } from '../src/game.js';
+import { createGame, entryButtons, nextRank } from '../src/game.js';
 import { makeLeaderboard, sanitize } from '../src/leaderboard.js';
 import * as C from '../src/config.js';
 
@@ -167,4 +167,188 @@ test('keyboard Enter and Backspace work on the initials screen', () => {
   game.key('Enter');
   assert.equal(game.state.mode, 'board');
   assert.equal(lb.list()[0].name, 'LRY');
+});
+
+// Regression tests for the bugs found in the Astra and Neon design review.
+
+function inPlay(seed) {
+  const game = createGame({ seed, leaderboard: makeLeaderboard(memoryStorage()) });
+  game.press(0, 0);
+  run(game, C.COUNTDOWN_SECONDS + 0.05);
+  game.state.targets = [];
+  return game;
+}
+
+test('a press on a cloud beats a newer storm that overlaps it', () => {
+  const game = inPlay(21);
+  game.state.targets.push({ id: 901, kind: 'cloud', x: 734, y: 517, r: 30, vx: 0, vy: 0, age: 0, life: 9 });
+  game.state.targets.push({ id: 902, kind: 'storm', x: 733.6, y: 552.4, r: 30, vx: 0, vy: 0, age: 0, life: 9 });
+  game.press(734, 517);
+  assert.equal(game.state.round.hits, 1);
+  assert.equal(game.state.round.storms, 0);
+});
+
+test('a storm only counts inside its drawn edge', () => {
+  const game = inPlay(22);
+  game.state.targets.push({ id: 903, kind: 'storm', x: 600, y: 400, r: 30, vx: 0, vy: 0, age: 0, life: 9 });
+  game.press(600 + 33, 400); // outside the 30 px storm, inside the old 6 px allowance
+  assert.equal(game.state.round.storms, 0);
+  assert.equal(game.state.round.misses, 1);
+  game.press(600 + 28, 400);
+  assert.equal(game.state.round.storms, 1);
+});
+
+test('a storm at zero points shows no deduction it did not take', () => {
+  const game = inPlay(23);
+  game.state.targets.push({ id: 904, kind: 'storm', x: 600, y: 400, r: 30, vx: 0, vy: 0, age: 0, life: 9 });
+  game.press(600, 400);
+  assert.equal(game.state.round.score, 0);
+  assert.equal(game.state.floaters.at(-1).text, 'STORM');
+});
+
+test('play effects do not carry over onto the results screen', () => {
+  const game = inPlay(24);
+  run(game, C.ROUND_SECONDS - 0.2);
+  game.press(5, C.HEIGHT - 5); // a late miss
+  assert.ok(game.state.floaters.length > 0);
+  run(game, 0.3);
+  assert.equal(game.state.mode, 'results');
+  assert.equal(game.state.floaters.length, 0);
+  assert.equal(game.state.particles.length, 0);
+});
+
+test('slow frames still give a 60 second round', () => {
+  const game = createGame({ seed: 2, leaderboard: makeLeaderboard(memoryStorage()) });
+  game.press(0, 0);
+  for (let i = 0; i < 640; i++) game.update(0.1); // 64 s at 10 fps
+  assert.equal(game.state.mode, 'results');
+});
+
+test('a hidden tab pauses the round instead of skipping it', () => {
+  const game = inPlay(25);
+  const before = game.state.round.time;
+  game.update(30);
+  assert.ok(game.state.round.time - before <= 1.0001);
+});
+
+function toEntry(seed) {
+  const lb = makeLeaderboard(memoryStorage());
+  const game = createGame({ seed, leaderboard: lb });
+  playRound(game, perfectBot(game));
+  run(game, 1.6);
+  game.key('Enter');
+  assert.equal(game.state.mode, 'entry');
+  return { game, lb };
+}
+
+test('M types a letter on the initials screen instead of muting', () => {
+  const { game } = toEntry(26);
+  for (const k of ['m', 'a', 'x']) game.key(k);
+  assert.equal(game.state.entry.letters, 'MAX');
+  assert.equal(game.state.sound, true);
+});
+
+test('Escape leaves the initials screen', () => {
+  const { game } = toEntry(27);
+  game.key('Escape');
+  assert.equal(game.state.mode, 'attract');
+  assert.equal(game.state.attractView, 'title');
+});
+
+test('an empty SAVE does not hold off the initials auto-save', () => {
+  const { game } = toEntry(28);
+  run(game, C.ENTRY_IDLE_SECONDS - 1);
+  game.key('Enter'); // nothing typed: ignored
+  game.key('Backspace'); // nothing to delete: ignored
+  run(game, 1.1);
+  assert.equal(game.state.mode, 'board');
+});
+
+test('"Click to play again" on the board starts a round, after a short lock', () => {
+  const { game } = toEntry(29);
+  game.key('a');
+  game.key('Enter');
+  assert.equal(game.state.mode, 'board');
+  game.press(640, 360); // second tap of a double tap on SAVE
+  assert.equal(game.state.mode, 'board');
+  run(game, 0.4);
+  game.press(640, 360);
+  assert.equal(game.state.mode, 'countdown');
+  assert.equal(game.state.lastRank, -1);
+});
+
+test('the board times out to the title screen, not another board', () => {
+  const { game } = toEntry(30);
+  game.key('a');
+  game.key('Enter');
+  run(game, C.BOARD_SECONDS + 0.1);
+  assert.equal(game.state.mode, 'attract');
+  assert.equal(game.state.attractView, 'title');
+});
+
+test('particles slow down the same way at 60 and 144 Hz', () => {
+  const travel = (hz) => {
+    const game = inPlay(31);
+    game.state.particles.push({ x: 0, y: 0, vx: 300, vy: 0, age: 0, life: 10 });
+    for (let i = 0; i < hz / 2; i++) game.update(1 / hz);
+    return game.state.particles.find((p) => p.life === 10).x;
+  };
+  const a = travel(60);
+  const b = travel(144);
+  assert.ok(Math.abs(a - b) / a < 0.05, `60 Hz ${a.toFixed(1)} vs 144 Hz ${b.toFixed(1)}`);
+});
+
+// Booth-flow changes from the redesign.
+
+test('a target is already waiting when the round starts', () => {
+  const game = createGame({ seed: 40, leaderboard: makeLeaderboard(memoryStorage()) });
+  game.press(0, 0);
+  run(game, C.COUNTDOWN_SECONDS + 0.02);
+  assert.equal(game.state.mode, 'play');
+  assert.equal(game.state.targets.length, 1);
+});
+
+test('the title stays up while the board is empty', () => {
+  const game = createGame({ seed: 41, leaderboard: makeLeaderboard(memoryStorage()) });
+  run(game, C.ATTRACT_SWAP_SECONDS * 3);
+  assert.equal(game.state.attractView, 'title');
+});
+
+test('the title and board alternate once the board has a score', () => {
+  const lb = makeLeaderboard(memoryStorage());
+  lb.add('AAA', 500);
+  const game = createGame({ seed: 42, leaderboard: lb });
+  run(game, C.ATTRACT_SWAP_SECONDS + 0.1);
+  assert.equal(game.state.attractView, 'board');
+  run(game, C.ATTRACT_SWAP_SECONDS + 0.1);
+  assert.equal(game.state.attractView, 'title');
+});
+
+test('a walk-away player is cleared in 90 seconds', () => {
+  assert.equal(C.COUNTDOWN_SECONDS + C.ROUND_SECONDS + C.RESULTS_IDLE_SECONDS + C.ENTRY_IDLE_SECONDS + C.BOARD_SECONDS, 90);
+  const game = createGame({ seed: 43, leaderboard: makeLeaderboard(memoryStorage()) });
+  const bot = perfectBot(game);
+  game.press(0, 0);
+  run(game, 89.5, bot);
+  assert.equal(game.state.mode, 'board');
+  run(game, 1);
+  assert.equal(game.state.mode, 'attract');
+});
+
+test('typing a letter restarts the initials timer', () => {
+  const { game } = toEntry(44);
+  run(game, C.ENTRY_IDLE_SECONDS - 1);
+  game.key('a');
+  run(game, C.ENTRY_IDLE_SECONDS - 1);
+  assert.equal(game.state.mode, 'entry');
+});
+
+test('results know the place a score would take and the next rank', () => {
+  const lb = makeLeaderboard(memoryStorage());
+  for (const [n, sc] of [['AAA', 9000], ['BBB', 5000], ['CCC', 5000]]) lb.add(n, sc);
+  assert.equal(lb.placeFor(9500), 0);
+  assert.equal(lb.placeFor(5000), 3); // ties go below earlier scores
+  assert.equal(lb.placeFor(0), -1);
+  assert.deepEqual(nextRank(7729), { title: 'CLOUD HOPPER', points: 271 });
+  assert.equal(nextRank(40000), null);
 });

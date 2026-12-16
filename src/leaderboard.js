@@ -33,6 +33,11 @@ export function makeLeaderboard(storage = globalThis.localStorage) {
       if (score <= 0) return false;
       return entries.length < LEADERBOARD_SIZE || score > entries[entries.length - 1].score;
     },
+    // The 0-based place a score would take (ties go below earlier scores), or -1 if it would not place.
+    placeFor(score) {
+      if (!this.qualifies(score)) return -1;
+      return entries.filter((e) => e.score >= score).length;
+    },
     // Returns the 0-based rank of the new entry, or -1 if it did not place.
     add(name, score, stats = {}) {
       const entry = {

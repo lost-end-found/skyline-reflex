@@ -5,16 +5,21 @@ import { makeRng } from './rng.js';
 export const MODES = ['attract', 'countdown', 'play', 'results', 'entry', 'board'];
 
 const RESULTS_LOCK_SECONDS = 1.5; // ignore taps right after the round so a late click doesn't skip the score
+const BOARD_LOCK_SECONDS = 0.35; // a double tap on SAVE must not skip straight past the board
+const MAX_STEP = 0.05; // longest single simulation step, in seconds
+const MAX_CATCH_UP = 1; // a hidden tab pauses the game instead of skipping ahead
+export const BANNER_SECONDS = 1.8; // phase banner
 
 // Layout of the on-screen initials keyboard, shared with the renderer for drawing and hit tests.
 export function entryButtons() {
-  const keys = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  // A full 3 x 9 grid: A-Z plus DEL in the last slot, with SAVE centred below.
+  const keys = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'DEL'];
   const cols = 9;
-  const size = 74;
+  const size = 72;
   const gap = 12;
   const gridW = cols * size + (cols - 1) * gap;
   const left = (C.WIDTH - gridW) / 2;
-  const top = 330;
+  const top = 312;
   const buttons = keys.map((k, i) => ({
     id: k,
     label: k,
@@ -23,14 +28,11 @@ export function entryButtons() {
     w: size,
     h: size,
   }));
-  const row = top + 3 * (size + gap);
-  // Letters fill rows 0-2; DEL and SAVE sit on row 3.
-  buttons.push({ id: 'DEL', label: 'DEL', x: left, y: row, w: size * 2 + gap, h: size });
-  buttons.push({ id: 'OK', label: 'SAVE', x: left + gridW - (size * 3 + gap * 2), y: row, w: size * 3 + gap * 2, h: size });
+  buttons.push({ id: 'OK', label: 'SAVE INITIALS', x: C.WIDTH / 2 - 170, y: 582, w: 340, h: 60 });
   return buttons;
 }
 
-export const SOUND_BUTTON = { x: C.WIDTH - 76, y: 16, w: 56, h: 40 };
+export const SOUND_BUTTON = { x: 1094, y: 24, w: 150, h: 54 };
 
 export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
   let rng = makeRng(seed ?? Date.now());
@@ -43,7 +45,12 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     targets: [],
     particles: [],
     floaters: [],
+    rings: [], // expanding or collapsing circles: hits, misses, expired clouds
     shake: 0,
+    flash: 0, // red edge flash after a storm hit
+    banner: null, // phase banner { phase, age }
+    multBump: 0, // the multiplier badge pops when it goes up
+    recoil: 0, // the crosshair opens briefly on every press
     entry: { letters: '' },
     lastRank: -1,
     lastName: '',
@@ -81,8 +88,14 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     s.targets = [];
     s.particles = [];
     s.floaters = [];
+    s.rings = [];
     s.shake = 0;
+    s.flash = 0;
+    s.banner = null;
+    s.multBump = 0;
     s.entry.letters = '';
+    s.lastRank = -1;
+    s.lastName = '';
   }
 
   function start() {
@@ -133,20 +146,29 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
   function burst(x, y, color, count) {
     for (let i = 0; i < count; i++) {
       const a = rng() * Math.PI * 2;
-      const v = 120 + rng() * 260;
-      s.particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.5 + rng() * 0.3, color });
+      const v = 140 + rng() * 280;
+      s.particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.38 + rng() * 0.24, color, size: 4 + rng() * 4 });
     }
   }
 
+  function ring(x, y, from, to, color, life) {
+    s.rings.push({ x, y, from, to, color, age: 0, life });
+  }
+
   function floater(x, y, text, color) {
-    s.floaters.push({ x, y, text, color, age: 0, life: 0.9 });
+    s.floaters.push({ x, y, text, color, age: 0, life: 0.85 });
   }
 
   function hitTest(x, y) {
-    // Newest target on top; a small allowance makes edges feel fair.
+    // Clouds and suns win over storms, with a small allowance so edges feel fair.
+    // A storm only counts inside its drawn edge, so a fair shot is never penalised.
     for (let i = s.targets.length - 1; i >= 0; i--) {
       const t = s.targets[i];
-      if (Math.hypot(t.x - x, t.y - y) <= t.r + 6) return i;
+      if (t.kind !== 'storm' && Math.hypot(t.x - x, t.y - y) <= t.r + 6) return i;
+    }
+    for (let i = s.targets.length - 1; i >= 0; i--) {
+      const t = s.targets[i];
+      if (t.kind === 'storm' && Math.hypot(t.x - x, t.y - y) <= t.r) return i;
     }
     return -1;
   }
@@ -157,7 +179,8 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     if (i < 0) {
       r.misses++;
       r.streak = 0;
-      floater(x, y, 'MISS', '#9fb6d9');
+      ring(x, y, 8, 28, '#94B4DF', 0.2);
+      floater(x, y, 'MISS', '#94B4DF');
       onEvent('miss');
       return;
     }
@@ -166,10 +189,12 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     if (t.kind === 'storm') {
       r.storms++;
       r.streak = 0;
+      const before = r.score;
       r.score = Math.max(0, r.score + C.POINTS_STORM);
-      s.shake = 0.35;
-      burst(t.x, t.y, '#7a6cff', 14);
-      floater(t.x, t.y, `${C.POINTS_STORM}`, '#ff6b8b');
+      s.shake = 0.5;
+      s.flash = 0.32;
+      burst(t.x, t.y, '#FF3B5C', 18);
+      floater(t.x, t.y, before > r.score ? `-${before - r.score}` : 'STORM', '#FF4D6D');
       onEvent('storm');
       return;
     }
@@ -178,12 +203,14 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     if (t.kind === 'sun') {
       r.suns++;
       points = Math.round(C.POINTS_SUN * mult);
-      burst(t.x, t.y, '#ffd23f', 22);
+      burst(t.x, t.y, '#FFD75C', 24);
+      ring(t.x, t.y, 16, 78, '#FFD75C', 0.24);
       onEvent('sun');
     } else {
       const speedBonus = C.POINTS_SPEED_MAX * Math.max(0, 1 - t.age / t.life);
       points = Math.round((C.POINTS_HIT + speedBonus) * mult);
-      burst(t.x, t.y, '#ffffff', 12);
+      burst(t.x, t.y, '#94EBFF', 14);
+      ring(t.x, t.y, 16, 78, '#FBFCFF', 0.24);
       onEvent('hit', { streak: r.streak + 1 });
     }
     r.hits++;
@@ -191,9 +218,9 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     r.streak++;
     r.bestStreak = Math.max(r.bestStreak, r.streak);
     r.score += points;
-    floater(t.x, t.y, `+${points}`, t.kind === 'sun' ? '#ffd23f' : '#ffffff');
+    floater(t.x, t.y, `+${points}`, t.kind === 'sun' ? '#FFD75C' : '#FBFCFF');
     if (r.streak % C.STREAK_STEP === 0 && multiplier() > mult) {
-      floater(C.WIDTH / 2, C.HUD_HEIGHT + 40, `x${multiplier()} STREAK`, '#ffd23f');
+      s.multBump = 0.24;
       onEvent('streak', { multiplier: multiplier() });
     }
   }
@@ -203,6 +230,12 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     r.time += dt;
     if (r.time >= C.ROUND_SECONDS) {
       s.targets = [];
+      s.particles = [];
+      s.floaters = [];
+      s.rings = [];
+      s.shake = 0;
+      s.flash = 0;
+      s.banner = null;
       setMode('results');
       onEvent('end', stats());
       return;
@@ -210,7 +243,7 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     const index = phaseAt(r.time);
     if (index !== r.phaseIndex) {
       r.phaseIndex = index;
-      floater(C.WIDTH / 2, C.HEIGHT / 2, C.PHASES[index].name, '#ffd23f');
+      s.banner = { phase: index, age: 0 };
       onEvent('phase', C.PHASES[index].name);
     }
     const phase = C.PHASES[index];
@@ -233,6 +266,8 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
         s.targets.splice(i, 1);
         if (t.kind === 'cloud') {
           r.expired++;
+          ring(t.x, t.y, t.r + 6, 4, '#F59E0B', 0.25);
+          if (r.streak > 0) floater(t.x, t.y, 'TOO SLOW', '#F59E0B');
           r.streak = 0;
           onEvent('expire');
         }
@@ -262,6 +297,8 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
       accuracy: attempts ? Math.round((r.hits / attempts) * 100) : 0,
       reactionMs: Math.round(avg),
       rank: rankTitle(r.score),
+      next: nextRank(r.score),
+      place: leaderboard ? leaderboard.placeFor(r.score) : -1,
     };
   }
 
@@ -280,14 +317,13 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
       s.entry.letters = '';
       setMode('entry');
     } else {
-      s.lastRank = -1;
-      toAttract();
+      toAttract('board');
     }
   }
 
-  function toAttract() {
+  function toAttract(view = 'title') {
     resetForNextPlayer();
-    s.attractView = 'board';
+    s.attractView = view === 'board' && hasScores() ? 'board' : 'title';
     setMode('attract');
   }
 
@@ -298,16 +334,22 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
   }
 
   function entryKey(id) {
-    s.t = 0; // any input resets the idle timer
-    if (id === 'DEL') {
+    // Only an accepted edit resets the idle timer, so tapping an empty SAVE can't hold the booth.
+    if (id === 'DEL' && s.entry.letters.length > 0) {
       s.entry.letters = s.entry.letters.slice(0, -1);
+      s.t = 0;
       onEvent('key');
     } else if (id === 'OK') {
       if (s.entry.letters.length > 0) saveEntry();
     } else if (/^[A-Z]$/.test(id) && s.entry.letters.length < 3) {
       s.entry.letters += id;
+      s.t = 0;
       onEvent('key');
     }
+  }
+
+  function hasScores() {
+    return !!leaderboard && leaderboard.list().length > 0;
   }
 
   function inside(btn, x, y) {
@@ -333,6 +375,7 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
         case 'countdown':
           return;
         case 'play':
+          s.recoil = 1;
           pressPlay(x, y);
           return;
         case 'results':
@@ -342,7 +385,7 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
           pressEntry(x, y);
           return;
         case 'board':
-          toAttract();
+          if (s.t >= BOARD_LOCK_SECONDS) start(); // "Click to play again"
           return;
       }
     },
@@ -360,73 +403,36 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
         onEvent('cleared');
         return;
       }
-      if (upper === 'M') {
-        s.sound = !s.sound;
-        onEvent('sound', s.sound);
+      if (upper === 'ESCAPE') {
+        if (s.mode !== 'attract') toAttract();
         return;
       }
+      // Initials come before the mute key, so players called MAX can type their M.
       if (s.mode === 'entry') {
         if (upper === 'BACKSPACE') entryKey('DEL');
         else if (upper === 'ENTER') entryKey('OK');
         else if (/^[A-Z]$/.test(upper)) entryKey(upper);
         return;
       }
+      if (upper === 'M') {
+        s.sound = !s.sound;
+        onEvent('sound', s.sound);
+        return;
+      }
       if (upper === ' ' || upper === 'ENTER') {
         if (s.mode === 'attract') start();
         else if (s.mode === 'results' && s.t >= RESULTS_LOCK_SECONDS) afterResults();
-        else if (s.mode === 'board') toAttract();
+        else if (s.mode === 'board' && s.t >= BOARD_LOCK_SECONDS) start();
       }
-      if (upper === 'ESCAPE' && s.mode !== 'attract') toAttract();
     },
 
-    update(dt) {
-      dt = Math.min(dt, 0.05); // a stalled tab must not skip half a round
-      s.t += dt;
-      s.clock += dt;
-      s.shake = Math.max(0, s.shake - dt);
-      if (s.pendingClear > 0) s.pendingClear = Math.max(0, s.pendingClear - dt);
-
-      for (let i = s.particles.length - 1; i >= 0; i--) {
-        const p = s.particles[i];
-        p.age += dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.vx *= 0.92;
-        p.vy *= 0.92;
-        if (p.age >= p.life) s.particles.splice(i, 1);
-      }
-      for (let i = s.floaters.length - 1; i >= 0; i--) {
-        const f = s.floaters[i];
-        f.age += dt;
-        f.y -= 50 * dt;
-        if (f.age >= f.life) s.floaters.splice(i, 1);
-      }
-
-      switch (s.mode) {
-        case 'attract':
-          if (s.t >= C.ATTRACT_SWAP_SECONDS) {
-            s.attractView = s.attractView === 'title' ? 'board' : 'title';
-            s.t = 0;
-          }
-          break;
-        case 'countdown':
-          if (s.t >= C.COUNTDOWN_SECONDS) {
-            setMode('play');
-            onEvent('go');
-          }
-          break;
-        case 'play':
-          updatePlay(dt);
-          break;
-        case 'results':
-          if (s.t >= C.RESULTS_IDLE_SECONDS) afterResults();
-          break;
-        case 'entry':
-          if (s.t >= C.ENTRY_IDLE_SECONDS) saveEntry();
-          break;
-        case 'board':
-          if (s.t >= C.BOARD_SECONDS) toAttract();
-          break;
+    // Slow frames are played out in short steps, so the round lasts 60 real seconds at any frame rate.
+    update(elapsed) {
+      let left = Math.min(Math.max(0, elapsed), MAX_CATCH_UP);
+      while (left > 1e-9) {
+        const dt = Math.min(left, MAX_STEP);
+        step(dt);
+        left -= dt;
       }
     },
 
@@ -436,13 +442,85 @@ export function createGame({ seed, leaderboard, onEvent = () => {} } = {}) {
     },
     start,
   };
+
+  function step(dt) {
+    s.t += dt;
+    s.clock += dt;
+    s.shake = Math.max(0, s.shake - dt);
+    s.flash = Math.max(0, s.flash - dt);
+    s.multBump = Math.max(0, s.multBump - dt);
+    s.recoil = Math.max(0, s.recoil - dt * 8);
+    if (s.banner && (s.banner.age += dt) >= BANNER_SECONDS) s.banner = null;
+    for (let i = s.rings.length - 1; i >= 0; i--) {
+      if ((s.rings[i].age += dt) >= s.rings[i].life) s.rings.splice(i, 1);
+    }
+    if (s.pendingClear > 0) s.pendingClear = Math.max(0, s.pendingClear - dt);
+
+    for (let i = s.particles.length - 1; i >= 0; i--) {
+      const p = s.particles[i];
+      p.age += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const drag = Math.pow(0.92, dt * 60); // same slowdown at 60 or 144 Hz
+      p.vx *= drag;
+      p.vy *= drag;
+      if (p.age >= p.life) s.particles.splice(i, 1);
+    }
+    for (let i = s.floaters.length - 1; i >= 0; i--) {
+      const f = s.floaters[i];
+      f.age += dt;
+      f.y -= 50 * dt;
+      if (f.age >= f.life) s.floaters.splice(i, 1);
+    }
+
+    switch (s.mode) {
+      case 'attract':
+        if (s.t >= C.ATTRACT_SWAP_SECONDS) {
+          // An empty board never hides the title and rules.
+          s.attractView = s.attractView === 'title' && hasScores() ? 'board' : 'title';
+          s.t = 0;
+        }
+        break;
+      case 'countdown':
+        if (s.t >= C.COUNTDOWN_SECONDS) {
+          setMode('play');
+          // A target is waiting on GO, so the first quick click is not a miss.
+          spawn(C.PHASES[0]);
+          s.round.spawnTimer = C.PHASES[0].spawnEvery;
+          onEvent('go');
+        }
+        break;
+      case 'play':
+        updatePlay(dt);
+        break;
+      case 'results':
+        if (s.t >= C.RESULTS_IDLE_SECONDS) afterResults();
+        break;
+      case 'entry':
+        if (s.t >= C.ENTRY_IDLE_SECONDS) saveEntry();
+        break;
+      case 'board':
+        if (s.t >= C.BOARD_SECONDS) toAttract();
+        break;
+    }
+  }
 }
 
+const RANKS = [
+  [38000, 'SKY LEGEND'],
+  [30000, 'STORM CHASER'],
+  [22000, 'JET STREAM'],
+  [15000, 'HIGH FLYER'],
+  [8000, 'CLOUD HOPPER'],
+  [0, 'FIRST FLIGHT'],
+];
+
 export function rankTitle(score) {
-  if (score >= 38000) return 'SKY LEGEND';
-  if (score >= 30000) return 'STORM CHASER';
-  if (score >= 22000) return 'JET STREAM';
-  if (score >= 15000) return 'HIGH FLYER';
-  if (score >= 8000) return 'CLOUD HOPPER';
-  return 'FIRST FLIGHT';
+  return RANKS.find(([min]) => score >= min)[1];
+}
+
+// The next rank up and the points still needed, or null at the top.
+export function nextRank(score) {
+  const above = RANKS.filter(([min]) => min > score).at(-1);
+  return above ? { title: above[1], points: above[0] - score } : null;
 }
