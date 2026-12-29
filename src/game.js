@@ -37,6 +37,7 @@ export const SOUND_BUTTON = { x: 1094, y: 24, w: 150, h: 54 };
 
 export function createGame({ seed, leaderboard, onEvent = () => {}, daily = false, now = () => new Date() } = {}) {
   let rng = makeRng(seed ?? Date.now());
+  let dailyPlan = null; // daily mode: per phase, its own random stream and the last spots used
   const s = {
     mode: 'attract',
     t: 0, // seconds in the current mode
@@ -110,6 +111,8 @@ export function createGame({ seed, leaderboard, onEvent = () => {}, daily = fals
     if (daily) {
       refreshDaily();
       rng = makeRng(s.daily.seed);
+      // Targets draw only from these, never from `rng`: hit effects use that one, and they differ per player.
+      dailyPlan = C.PHASES.map((_, i) => ({ rng: makeRng(s.daily.seed * 10 + i), spots: [] }));
     }
     resetForNextPlayer();
     s.round = newRound();
@@ -122,8 +125,12 @@ export function createGame({ seed, leaderboard, onEvent = () => {}, daily = fals
     return index;
   }
 
+  // Adds a target. Returns the random stream it used, for the wait before the next one.
   function spawn(phase) {
-    const roll = rng();
+    const plan = dailyPlan && dailyPlan[C.PHASES.indexOf(phase)];
+    const rand = plan ? plan.rng : rng;
+    const taken = plan ? plan.spots : s.targets; // what is still on screen depends on the player
+    const roll = rand();
     let kind = 'cloud';
     if (roll < C.SUN_CHANCE) kind = 'sun';
     else if (roll < C.SUN_CHANCE + phase.stormChance) kind = 'storm';
@@ -132,12 +139,12 @@ export function createGame({ seed, leaderboard, onEvent = () => {}, daily = fals
     let y = 0;
     // Try a few spots so new targets don't sit on top of old ones.
     for (let attempt = 0; attempt < 12; attempt++) {
-      x = C.SPAWN_MARGIN + r + rng() * (C.WIDTH - 2 * (C.SPAWN_MARGIN + r));
-      y = C.HUD_HEIGHT + C.SPAWN_MARGIN + r + rng() * (C.HEIGHT - C.HUD_HEIGHT - 2 * (C.SPAWN_MARGIN + r));
-      if (s.targets.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + r + 24)) break;
+      x = C.SPAWN_MARGIN + r + rand() * (C.WIDTH - 2 * (C.SPAWN_MARGIN + r));
+      y = C.HUD_HEIGHT + C.SPAWN_MARGIN + r + rand() * (C.HEIGHT - C.HUD_HEIGHT - 2 * (C.SPAWN_MARGIN + r));
+      if (taken.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + r + 24)) break;
     }
-    const angle = rng() * Math.PI * 2;
-    const speed = phase.speed * (0.6 + rng() * 0.8);
+    const angle = rand() * Math.PI * 2;
+    const speed = phase.speed * (0.6 + rand() * 0.8);
     s.targets.push({
       id: s.nextId++,
       kind,
@@ -149,6 +156,8 @@ export function createGame({ seed, leaderboard, onEvent = () => {}, daily = fals
       age: 0,
       life: kind === 'sun' ? phase.lifetime * 0.8 : phase.lifetime,
     });
+    if (plan) plan.spots = [...plan.spots, { x, y, r }].slice(-phase.maxTargets);
+    return rand;
   }
 
   function multiplier() {
@@ -288,8 +297,8 @@ export function createGame({ seed, leaderboard, onEvent = () => {}, daily = fals
 
     r.spawnTimer -= dt;
     if (r.spawnTimer <= 0 && s.targets.length < phase.maxTargets) {
-      spawn(phase);
-      r.spawnTimer = phase.spawnEvery * (0.7 + rng() * 0.6);
+      const rand = spawn(phase);
+      r.spawnTimer = phase.spawnEvery * (0.7 + rand() * 0.6);
     }
   }
 

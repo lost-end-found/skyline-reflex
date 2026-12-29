@@ -428,3 +428,30 @@ test('the daily board is separate from the normal board and from other days', ()
   assert.deepEqual(daily.list(), []);
   assert.deepEqual(makeLeaderboard(store, dailyStorageKey(20261216)).list().map((e) => e.name), ['DLY']);
 });
+
+test('players of different speeds get the same daily targets, in the same order', () => {
+  const targets = (framesBetweenShots) => {
+    const game = createGame({ daily: true, now: () => new Date('2026-12-16T08:00:00Z') });
+    const phases = C.PHASES.map(() => new Map());
+    let frame = 0;
+    const seen = new Set();
+    playRound(game, () => {
+      if (game.state.mode !== 'play') return;
+      for (const t of game.state.targets) {
+        if (seen.has(t.id)) continue;
+        seen.add(t.id);
+        phases[game.state.round.phaseIndex].set(t.id, [t.kind, t.x, t.y, t.vx, t.vy]);
+      }
+      const target = game.state.targets.find((t) => t.kind !== 'storm');
+      if (++frame % framesBetweenShots === 0 && target) game.press(target.x, target.y);
+    });
+    return phases.map((p) => [...p.values()]);
+  };
+  const fast = targets(15);
+  const slow = targets(50);
+  C.PHASES.forEach((phase, i) => {
+    const shared = Math.min(fast[i].length, slow[i].length); // a faster player can see a few more
+    assert.ok(shared > 20, `${phase.name}: ${shared} targets`);
+    assert.deepEqual(fast[i].slice(0, shared), slow[i].slice(0, shared), phase.name);
+  });
+});
